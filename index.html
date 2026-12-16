@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>toSVG cut file maker</title>
+<link rel="icon" href="data:,">
+<meta name="description" content="Turn a JPG or PNG into a clean SVG cut file for Cricut. Runs in your browser; your image never leaves your device.">
+<style>
+:root {
+  /* Layout: controls beside a cutting-mat preview on wide screens, stacked on phones. */
+  --paper: #f3f5f2;
+  --panel: #ffffff;
+  --ink: #17231f;
+  --muted: #5b6b65;
+  --line: #d3dbd6;
+  --mat: #2f7d62;
+  --mat-grid: rgba(255, 255, 255, 0.22);
+  --accent: #d8432f;
+  --accent-ink: #ffffff;
+  --font-display: "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #121a17; --panel: #1b2622; --ink: #e9f0ec; --muted: #9db0a8; --line: #2f3d37;
+    --mat: #235c49; --mat-grid: rgba(255, 255, 255, 0.16); --accent: #f0624d; --accent-ink: #1a0b08;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #121a17; --panel: #1b2622; --ink: #e9f0ec; --muted: #9db0a8; --line: #2f3d37;
+  --mat: #235c49; --mat-grid: rgba(255, 255, 255, 0.16); --accent: #f0624d; --accent-ink: #1a0b08;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--font-body); }
+main { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; display: grid; gap: 20px; }
+header { display: grid; gap: 4px; }
+h1 { font: 700 1.7rem/1.15 var(--font-display); letter-spacing: -0.01em; margin: 0; text-wrap: balance; }
+h1 span { color: var(--mat); }
+header p { margin: 0; color: var(--muted); max-width: 60ch; }
+.work { display: grid; gap: 20px; }
+@media (min-width: 820px) { .work { grid-template-columns: 320px 1fr; align-items: start; } }
+@media (max-width: 819px) { .stage { order: -1; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 16px; }
+.drop { border: 2px dashed var(--line); border-radius: 8px; padding: 14px; text-align: center; display: grid; gap: 8px; justify-items: center; }
+.drop.over { border-color: var(--mat); background: color-mix(in srgb, var(--mat) 10%, transparent); }
+.drop small { color: var(--muted); }
+button, .btn { font: 600 1rem var(--font-body); border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 10px 16px; cursor: pointer; min-height: 44px; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); width: 100%; }
+button:disabled { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 3px solid var(--mat); outline-offset: 2px; }
+fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+legend, .lbl { font-weight: 600; padding: 0; font-size: 0.92rem; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.seg label { border: 1px solid var(--line); border-radius: 8px; padding: 9px 8px; text-align: center; cursor: pointer; font-weight: 600; font-size: 0.92rem; }
+.seg input { position: absolute; opacity: 0; }
+.seg input:checked + span { color: var(--mat); }
+.seg label:has(input:checked) { border-color: var(--mat); box-shadow: inset 0 0 0 1px var(--mat); }
+.seg label:has(input:focus-visible) { outline: 3px solid var(--mat); outline-offset: 2px; }
+.row { display: grid; gap: 4px; }
+.row .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.row output { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 0.9rem; }
+.row small { color: var(--muted); font-size: 0.82rem; }
+input[type=range] { width: 100%; accent-color: var(--mat); min-height: 28px; }
+.check { display: flex; gap: 8px; align-items: center; min-height: 32px; }
+.check input { width: 18px; height: 18px; accent-color: var(--mat); }
+select { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-height: 40px; }
+[hidden] { display: none !important; }
+.stage { display: grid; gap: 12px; }
+.mat { background-color: var(--mat);
+  background-image: linear-gradient(var(--mat-grid) 1px, transparent 1px), linear-gradient(90deg, var(--mat-grid) 1px, transparent 1px);
+  background-size: 24px 24px; border-radius: 10px; padding: 24px; min-height: 300px; display: grid; place-items: center; position: relative; }
+.mat .sheet { background: #fff; padding: 0; line-height: 0; box-shadow: 0 2px 10px rgba(0,0,0,0.25); max-width: 100%; }
+.mat svg { display: block; width: 100%; height: auto; max-height: 62vh; }
+.mat.lines .sheet path { fill: none !important; stroke: #d8432f; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.tag { position: absolute; left: 10px; top: 8px; font-size: 0.75rem; font-weight: 600; color: #fff; background: rgba(0,0,0,0.35); padding: 2px 8px; border-radius: 99px; }
+.status { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.swatches i { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--line); display: inline-block; }
+.warn { color: var(--accent); font-weight: 600; }
+details { color: var(--muted); font-size: 0.92rem; max-width: 65ch; }
+details summary { cursor: pointer; color: var(--ink); font-weight: 600; }
+details li { margin: 4px 0; }
+@media (prefers-reduced-motion: no-preference) { button, .seg label { transition: border-color .15s, background-color .15s; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>to<span>SVG</span> cut file maker</h1>
+    <p>Turn a JPG or PNG into a clean SVG you can upload to Cricut Design Space. Everything runs in your browser, so your image never leaves your device.</p>
+  </header>
+
+  <div class="work">
+    <section class="panel" aria-label="Settings">
+      <div class="drop" id="drop">
+        <button type="button" id="pick">Choose an image</button>
+        <input type="file" id="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
+        <small>JPG, JPEG or PNG. You can also drop or paste one here.</small>
+      </div>
+
+      <fieldset>
+        <legend>Cut style</legend>
+        <div class="seg">
+          <label><input type="radio" name="mode" id="mode-single" value="single" checked><span>One color</span></label>
+          <label><input type="radio" name="mode" id="mode-color" value="color"><span>Color layers</span></label>
+        </div>
+      </fieldset>
+
+      <div id="single-opts" style="display:grid;gap:16px">
+        <div class="row">
+          <div class="top"><label class="lbl" for="threshold">Darkness cutoff</label><output id="threshold-out" for="threshold"></output></div>
+          <input type="range" id="threshold" min="10" max="245" value="128">
+          <small>Higher keeps more of the image as cut area.</small>
+        </div>
+        <label class="check"><input type="checkbox" id="invert"> Cut the light areas instead</label>
+      </div>
+
+      <div id="color-opts" hidden style="display:grid;gap:16px">
+        <div class="row">
+          <div class="top"><label class="lbl" for="colors">Number of colors</label><output id="colors-out" for="colors"></output></div>
+          <input type="range" id="colors" min="2" max="8" value="4">
+          <small>Each color becomes its own layer to cut from a different material.</small>
+        </div>
+        <label class="check"><input type="checkbox" id="dropbg" checked> Leave out the background</label>
+      </div>
+
+      <div class="row">
+        <div class="top"><label class="lbl" for="smooth">Smooth edges</label><output id="smooth-out" for="smooth"></output></div>
+        <input type="range" id="smooth" min="0" max="4" value="1">
+      </div>
+      <div class="row">
+        <div class="top"><label class="lbl" for="despeckle">Remove specks</label><output id="despeckle-out" for="despeckle"></output></div>
+        <input type="range" id="despeckle" min="0" max="64" value="12">
+        <small>Drops tiny pieces that are hard to weed.</small>
+      </div>
+      <div class="row">
+        <label class="lbl" for="detail">Detail</label>
+        <select id="detail">
+          <option value="600">Simple, fewer points</option>
+          <option value="1000" selected>Balanced</option>
+          <option value="1600">Fine, more points</option>
+        </select>
+      </div>
+
+      <button type="button" class="primary" id="download" disabled>Download SVG</button>
+    </section>
+
+    <section class="stage" aria-label="Preview">
+      <div class="mat" id="mat">
+        <span class="tag" id="tag">Sample image</span>
+        <div class="sheet" id="sheet"></div>
+      </div>
+      <div class="status">
+        <span id="stats" role="status">Tracing…</span>
+        <span class="swatches" id="swatches"></span>
+        <label class="check"><input type="checkbox" id="lines"> Show cut lines only</label>
+      </div>
+      <details>
+        <summary>Tips for Cricut</summary>
+        <ul>
+          <li>In Design Space choose Upload, then Upload Image, and pick the SVG. It arrives as a cut image with one layer per color.</li>
+          <li>Bold, high-contrast artwork with a plain background traces best. Photos work better in One color mode.</li>
+          <li>Resize in Design Space after uploading. SVGs scale without losing quality.</li>
+          <li>If small pieces would be hard to weed, raise Remove specks or lower Detail.</li>
+        </ul>
+      </details>
+    </section>
+  </div>
+</main>
+
+<script src="vendor/imagetracer_v1.2.6.js"></script>
+<script src="tosvg-core.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var source = null;          // canvas holding the original image
+  var sourceName = 'sample';
+  var autoThreshold = true;   // follow the automatic cutoff until the slider is moved
+  var result = null, timer = null;
+
+  function sampleCanvas() {
+    var c = document.createElement('canvas'); c.width = 640; c.height = 480;
+    var x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, 640, 480);
+    x.fillStyle = '#1d3b5c'; x.beginPath();
+    for (var i = 0; i < 10; i++) {
+      var r = i % 2 ? 78 : 190, a = -Math.PI / 2 + i * Math.PI / 5;
+      x.lineTo(320 + r * Math.cos(a), 240 + r * Math.sin(a));
+    }
+    x.closePath(); x.fill();
+    x.fillStyle = '#e9a23b'; x.beginPath(); x.arc(320, 248, 52, 0, 7); x.fill();
+    x.fillStyle = '#d8432f'; x.beginPath(); x.arc(110, 110, 46, 0, 7); x.fill();
+    x.beginPath(); x.arc(530, 370, 46, 0, 7); x.fill();
+    return c;
+  }
+
+  function scaled() {
+    var max = +$('detail').value, w = source.width, h = source.height;
+    var k = Math.min(max / Math.max(w, h), 4);
+    var cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
+    var c = document.createElement('canvas'); c.width = cw; c.height = ch;
+    var x = c.getContext('2d', { willReadFrequently: true });
+    x.fillStyle = '#fff'; x.fillRect(0, 0, cw, ch);
+    x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+    x.drawImage(source, 0, 0, cw, ch);
+    return x.getImageData(0, 0, cw, ch);
+  }
+
+  function mode() { return $('mode-color').checked ? 'color' : 'single'; }
+
+  function labels() {
+    $('threshold-out').textContent = autoThreshold ? 'Auto' : $('threshold').value;
+    $('colors-out').textContent = $('colors').value;
+    $('smooth-out').textContent = ['Off', 'Light', 'Medium', 'Strong', 'Max'][+$('smooth').value];
+    $('despeckle-out').textContent = +$('despeckle').value ? $('despeckle').value + ' px' : 'Off';
+    $('single-opts').hidden = mode() !== 'single';
+    $('color-opts').hidden = mode() !== 'color';
+  }
+
+  function run() {
+    if (!source) return;
+    labels();
+    $('stats').textContent = 'Tracing…';
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      try {
+        result = ToSVG.convert(scaled(), {
+          mode: mode(),
+          threshold: autoThreshold ? null : +$('threshold').value,
+          invert: $('invert').checked,
+          colors: +$('colors').value,
+          dropBackground: $('dropbg').checked,
+          smooth: +$('smooth').value,
+          despeckle: +$('despeckle').value
+        });
+      } catch (e) {
+        result = null;
+        $('stats').innerHTML = '<span class="warn">Could not trace this image. Try a lower Detail setting.</span>';
+        $('download').disabled = true;
+        return;
+      }
+      if (autoThreshold && result.threshold != null) $('threshold').value = result.threshold;
+      $('sheet').innerHTML = result.svg;   // built only from numbers and hex colors
+      var shapes = result.layers.reduce(function (n, l) { return n + l.shapes; }, 0);
+      var kb = Math.max(1, Math.round(result.svg.length / 1024));
+      if (!shapes) {
+        $('stats').innerHTML = '<span class="warn">Nothing to cut with these settings. Move the cutoff or lower Remove specks.</span>';
+      } else {
+        $('stats').textContent = result.layers.length + (result.layers.length === 1 ? ' layer' : ' layers') + ' · ' +
+          shapes + (shapes === 1 ? ' shape' : ' shapes') + ' · ' + kb + ' KB';
+      }
+      $('swatches').innerHTML = result.layers.map(function (l) {
+        return '<i style="background:' + l.color + '" title="' + l.color + '"></i>';
+      }).join('');
+      $('download').disabled = !shapes;
+    }, 120);
+  }
+
+  function load(file) {
+    if (!file) return;
+    if (!/^image\/(png|jpeg)$/.test(file.type) && !/\.(png|jpe?g)$/i.test(file.name || '')) {
+      $('stats').innerHTML = '<span class="warn">That file is not a JPG or PNG. Choose a .jpg, .jpeg or .png image.</span>';
+      return;
+    }
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function () {
+      var c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      c.getContext('2d').drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+      source = c;
+      sourceName = (file.name || 'image').replace(/\.[^.]+$/, '') || 'image';
+      $('tag').textContent = file.name || 'Pasted image';
+      autoThreshold = true;
+      run();
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      $('stats').innerHTML = '<span class="warn">This image could not be opened. Try saving it again as PNG or JPG.</span>';
+    };
+    img.src = url;
+  }
+
+  $('pick').addEventListener('click', function () { $('file').click(); });
+  $('file').addEventListener('change', function () { load(this.files[0]); this.value = ''; });
+  var drop = $('drop');
+  ['dragenter', 'dragover'].forEach(function (t) {
+    document.addEventListener(t, function (e) { e.preventDefault(); drop.classList.add('over'); });
+  });
+  ['dragleave', 'drop'].forEach(function (t) {
+    document.addEventListener(t, function (e) { e.preventDefault(); drop.classList.remove('over'); });
+  });
+  document.addEventListener('drop', function (e) { if (e.dataTransfer && e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
+  document.addEventListener('paste', function (e) {
+    var items = (e.clipboardData && e.clipboardData.files) || [];
+    if (items[0]) load(items[0]);
+  });
+
+  $('threshold').addEventListener('input', function () { autoThreshold = false; run(); });
+  ['invert', 'colors', 'dropbg', 'smooth', 'despeckle', 'detail', 'mode-single', 'mode-color'].forEach(function (id) {
+    $(id).addEventListener('input', run);
+    $(id).addEventListener('change', run);
+  });
+  $('lines').addEventListener('change', function () { $('mat').classList.toggle('lines', this.checked); });
+
+  $('download').addEventListener('click', function () {
+    if (!result) return;
+    var blob = new Blob([result.svg], { type: 'image/svg+xml' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = sourceName + '.svg';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  });
+
+  source = sampleCanvas();
+  run();
+})();
+</script>
+</body>
+</html>
