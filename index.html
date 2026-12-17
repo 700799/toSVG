@@ -189,6 +189,8 @@ details li { margin: 4px 0; }
       </div>
 
       <button type="button" class="primary" id="download" disabled>Download SVG</button>
+      <button type="button" id="share" hidden>Share or save to a folder</button>
+      <p class="hint" id="saved" role="status"></p>
     </section>
 
     <section class="stage" aria-label="Preview">
@@ -328,7 +330,8 @@ details li { margin: 4px 0; }
       $('thin-note').textContent = result.thin
         ? 'Pink marks parts thinner than about 1/16 in at this size. They may tear when cut or weeded. Try Thicken lines or a larger size.'
         : '';
-      $('download').disabled = !shapes;
+      $('download').disabled = $('share').disabled = !shapes;
+      $('saved').textContent = '';
     }, 120);
   }
 
@@ -400,14 +403,35 @@ details li { margin: 4px 0; }
   $('width').addEventListener('input', run);
   $('lines').addEventListener('change', function () { $('mat').classList.toggle('lines', this.checked); });
 
+  /* Photos picked on a phone arrive with long code names; give those a readable one. */
+  function fileName() {
+    var base = sourceName;
+    if (/^[0-9a-f-]{16,}$/i.test(base) || /^(image|img_?\d*|photo)$/i.test(base)) base = 'cut-file';
+    var t = $('tile').value;
+    return base + (result && result.copies > 1 ? '-' + t + 'x' + t : '') + '.svg';
+  }
+  var isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
   $('download').addEventListener('click', function () {
     if (!result) return;
     var blob = new Blob([result.svg], { type: 'image/svg+xml' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = sourceName + (result.copies > 1 ? '-' + $('tile').value + 'x' + $('tile').value : '') + '.svg';
+    a.download = fileName();
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    $('saved').textContent = isApple
+      ? 'Tap Download when Safari asks. ' + fileName() + ' is then in the Files app, in the Downloads folder.'
+      : fileName() + ' is in your Downloads folder.';
+  });
+
+  function shareFile() { return new File([result.svg], fileName(), { type: 'image/svg+xml' }); }
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [new File(['<svg/>'], 'a.svg', { type: 'image/svg+xml' })] })) $('share').hidden = false;
+  } catch (e) {}
+  $('share').addEventListener('click', function () {
+    if (!result) return;
+    navigator.share({ files: [shareFile()], title: fileName() }).catch(function () {});
   });
 
   source = sampleCanvas();
