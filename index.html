@@ -89,6 +89,12 @@ select { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(
 .hint { margin: 0; color: var(--muted); font-size: 0.88rem; }
 .hint:empty { display: none; }
 .hint.warn { color: var(--accent); }
+.fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-height: 250px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
+.fonts h3 { grid-column: 1 / -1; margin: 6px 2px 0; font: 600 0.75rem var(--font-body); color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.fonts button { padding: 6px 4px; min-height: 46px; font-size: 1.05rem; font-weight: 400; line-height: 1.1; overflow-wrap: anywhere; }
+.fonts button[aria-selected="true"] { border-color: var(--mat); box-shadow: inset 0 0 0 1px var(--mat); color: var(--mat); }
+textarea { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); width: 100%; resize: vertical; }
+
 .mat .sheet path { cursor: default; }
 input[type=number] { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-height: 40px; width: 100%; }
 .warn { color: var(--accent); font-weight: 600; }
@@ -102,18 +108,41 @@ details li { margin: 4px 0; }
 <main>
   <header>
     <h1>to<span>SVG</span> cut file maker</h1>
-    <p>Turn a JPG or PNG into a clean SVG you can upload to Cricut Design Space. Everything runs in your browser, so your image never leaves your device.</p>
+    <p>Turn a JPG, a PNG or your own text into a clean SVG you can upload to Cricut Design Space. Everything runs in your browser, so your image never leaves your device.</p>
   </header>
 
   <div class="work">
     <section class="panel" aria-label="Settings">
+      <fieldset>
+        <legend>Start from</legend>
+        <div class="seg">
+          <label><input type="radio" name="src" id="src-image" value="image" checked><span>Image</span></label>
+          <label><input type="radio" name="src" id="src-text" value="text"><span>Text</span></label>
+        </div>
+      </fieldset>
+
+      <div id="text-opts" hidden style="display:grid;gap:14px">
+        <div class="row">
+          <label class="lbl" for="text">Your text</label>
+          <textarea id="text" rows="2" autocomplete="off" spellcheck="false">Hello</textarea>
+          <small>Press return for a second line. Letters that touch are joined into one piece.</small>
+        </div>
+        <div class="row">
+          <div class="top"><span class="lbl" id="font-lbl">Font</span><output id="font-out"></output></div>
+          <div class="fonts" id="fonts" role="listbox" aria-labelledby="font-lbl"></div>
+        </div>
+        <button type="button" id="ownfont">Use your own font file</button>
+        <input type="file" id="fontfile" accept=".ttf,.otf,.woff,.woff2" hidden>
+        <p class="hint warn" id="font-note" role="status"></p>
+      </div>
+
       <div class="drop" id="drop">
         <button type="button" id="pick">Choose an image</button>
         <input type="file" id="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
         <small>JPG, JPEG or PNG. You can also drop or paste one here.</small>
       </div>
 
-      <fieldset>
+      <fieldset id="cut-style">
         <legend>Cut style</legend>
         <div class="seg">
           <label><input type="radio" name="mode" id="mode-single" value="single" checked><span>One color</span></label>
@@ -154,7 +183,7 @@ details li { margin: 4px 0; }
         <input type="range" id="despeckle" min="0" max="64" value="12">
         <small>Drops tiny pieces that are hard to weed.</small>
       </div>
-      <div class="row">
+      <div class="row" id="detail-row">
         <label class="lbl" for="detail">Detail</label>
         <select id="detail">
           <option value="600">Simple, fewer points</option>
@@ -213,6 +242,7 @@ details li { margin: 4px 0; }
           <li>Bold, high-contrast artwork with a plain background traces best. Photos work better in One color mode.</li>
           <li>Copies on a 12 × 12 mat lays out a grid sized to the 11.5 in cut area. If it uploads at a different size, set the width to 11.5 in.</li>
           <li>Resize in Design Space after uploading. SVGs scale without losing quality.</li>
+          <li>Start from Text to type words in one of 50 fonts, or load your own font file. Font previews come from Google Fonts.</li>
           <li>For line art, turn on Local cutoff and raise Thicken lines. Set a width in inches to see which parts are too thin to cut.</li>
           <li>If small pieces would be hard to weed, raise Remove specks or lower Detail.</li>
         </ul>
@@ -231,6 +261,7 @@ details li { margin: 4px 0; }
   var sourceName = 'sample';
   var autoThreshold = true;   // follow the automatic cutoff until the slider is moved
   var result = null, timer = null;
+  var textMode = false, picture = null;   // picture: the last image, kept while Text is open
   var hidden = [], shown = [];   // colors switched off / on by hand
 
   function sampleCanvas() {
@@ -252,6 +283,8 @@ details li { margin: 4px 0; }
   function scaled() {
     var max = +$('detail').value, w = source.width, h = source.height;
     var k = Math.min(max / Math.max(w, h), 4);
+    /* Text is traced at a fixed pixel budget so long words stay sharp. */
+    if (textMode) k = Math.min(1, Math.sqrt(1.3e6 / (w * h)), 2400 / Math.max(w, h));
     var cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
     var c = document.createElement('canvas'); c.width = cw; c.height = ch;
     var x = c.getContext('2d', { willReadFrequently: true });
@@ -261,7 +294,7 @@ details li { margin: 4px 0; }
     return d;
   }
 
-  function mode() { return $('mode-color').checked ? 'color' : 'single'; }
+  function mode() { return (!textMode && $('mode-color').checked) ? 'color' : 'single'; }
 
   function labels() {
     $('threshold-out').textContent = autoThreshold ? 'Auto' : $('threshold').value;
@@ -269,8 +302,10 @@ details li { margin: 4px 0; }
     $('smooth-out').textContent = ['Off', 'Light', 'Medium', 'Strong', 'Max'][+$('smooth').value];
     $('thicken-out').textContent = +$('thicken').value ? '+' + $('thicken').value : 'Off';
     $('despeckle-out').textContent = +$('despeckle').value ? $('despeckle').value + ' px' : 'Off';
-    $('single-opts').hidden = mode() !== 'single';
+    $('single-opts').hidden = textMode || mode() !== 'single';
     $('color-opts').hidden = mode() !== 'color';
+    $('text-opts').hidden = !textMode;
+    $('drop').hidden = $('cut-style').hidden = $('detail-row').hidden = textMode;
     $('gap-row').hidden = $('tile-note').hidden = +$('tile').value < 2;
     $('width-row').hidden = +$('tile').value > 1;
   }
@@ -286,14 +321,14 @@ details li { margin: 4px 0; }
         result = ToSVG.convert(px, {
           upscale: px.upscale,
           mode: mode(),
-          threshold: autoThreshold ? null : +$('threshold').value,
-          invert: $('invert').checked,
+          threshold: textMode ? 128 : (autoThreshold ? null : +$('threshold').value),
+          invert: !textMode && $('invert').checked,
           colors: +$('colors').value,
           dropBackground: $('dropbg').checked,
           smooth: +$('smooth').value,
           despeckle: +$('despeckle').value,
           thicken: +$('thicken').value,
-          local: $('local').checked,
+          local: !textMode && $('local').checked,
           hidden: hidden, shown: shown,
           widthIn: parseFloat($('width').value) || 0,
           tile: +$('tile').value,
@@ -350,6 +385,8 @@ details li { margin: 4px 0; }
       source = c;
       sourceName = (file.name || 'image').replace(/\.[^.]+$/, '') || 'image';
       $('tag').textContent = file.name || 'Pasted image';
+      picture = { canvas: c, name: sourceName, tag: $('tag').textContent };
+      textMode = false; $('src-image').checked = true;
       autoThreshold = true; hidden = []; shown = [];
       run();
     };
@@ -403,12 +440,25 @@ details li { margin: 4px 0; }
   $('width').addEventListener('input', run);
   $('lines').addEventListener('change', function () { $('mat').classList.toggle('lines', this.checked); });
 
-  /* Photos picked on a phone arrive with long code names; give those a readable one. */
+  /* Files are named by date and a running number for that day: 20261216-1.svg, 20261216-2.svg ...
+     The number is remembered on this device so later downloads do not reuse a name. */
+  var nameDay = '', nameCount = 0, nameFor = null;
+  function today() {
+    var d = new Date();
+    function two(v) { return (v < 10 ? '0' : '') + v; }
+    return '' + d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate());
+  }
   function fileName() {
-    var base = sourceName;
-    if (/^[0-9a-f-]{16,}$/i.test(base) || /^(image|img_?\d*|photo)$/i.test(base)) base = 'cut-file';
-    var t = $('tile').value;
-    return base + (result && result.copies > 1 ? '-' + t + 'x' + t : '') + '.svg';
+    if (nameFor === result && nameDay === today()) return nameDay + '-' + nameCount + '.svg';   // same file, same name
+    var day = today(), last = 0;
+    try {
+      var saved = JSON.parse(localStorage.getItem('tosvg-name') || '{}');
+      if (saved.day === day) last = +saved.n || 0;
+    } catch (e) {}
+    if (nameDay === day) last = Math.max(last, nameCount);
+    nameDay = day; nameCount = last + 1; nameFor = result;
+    try { localStorage.setItem('tosvg-name', JSON.stringify({ day: day, n: nameCount })); } catch (e) {}
+    return nameDay + '-' + nameCount + '.svg';
   }
   var isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
@@ -421,7 +471,7 @@ details li { margin: 4px 0; }
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
     $('saved').textContent = isApple
-      ? 'Tap Download when Safari asks. ' + fileName() + ' is then in the Files app, in the Downloads folder.'
+      ? 'Tap Download when Safari asks. ' + fileName() + ' is then in the Files app: tap Browse, then Downloads.'
       : fileName() + ' is in your Downloads folder.';
   });
 
@@ -434,7 +484,150 @@ details li { margin: 4px 0; }
     navigator.share({ files: [shareFile()], title: fileName() }).catch(function () {});
   });
 
+  /* ---- Text ---------------------------------------------------------------------------- */
+
+  /* Open-licensed fonts from Google Fonts: [family, weight]. */
+  var FONTS = {
+    'Sci-fi and tech': [['Orbitron', 700], ['Audiowide', 400], ['Michroma', 400], ['Zen Dots', 400], ['Syncopate', 700],
+      ['Oxanium', 700], ['Exo 2', 700], ['Rajdhani', 700], ['Quantico', 700], ['Aldrich', 400], ['Russo One', 400],
+      ['Black Ops One', 400], ['Bungee', 400], ['Monoton', 400], ['Faster One', 400], ['Press Start 2P', 400]],
+    'Bold': [['Bebas Neue', 400], ['Anton', 400], ['Oswald', 700], ['Archivo Black', 400], ['Alfa Slab One', 400],
+      ['Staatliches', 400], ['Rubik Mono One', 400], ['Passion One', 400], ['Paytone One', 400], ['Righteous', 400],
+      ['Bangers', 400], ['Luckiest Guy', 400], ['Lilita One', 400], ['Titan One', 400], ['Fredoka', 700], ['Chewy', 400]],
+    'Script and hand': [['Pacifico', 400], ['Lobster', 400], ['Dancing Script', 700], ['Great Vibes', 400], ['Satisfy', 400],
+      ['Sacramento', 400], ['Kaushan Script', 400], ['Yellowtail', 400], ['Permanent Marker', 400], ['Caveat', 700],
+      ['Shadows Into Light', 400], ['Amatic SC', 700]],
+    'Classic': [['Montserrat', 700], ['Poppins', 700], ['Comfortaa', 700], ['Playfair Display', 700], ['Abril Fatface', 400],
+      ['Cinzel', 700]]
+  };
+  var font = { family: 'Orbitron', weight: 700 }, linked = {}, drawSeq = 0, textTimer = null, ownCount = 0;
+
+  function linkFont(f) {
+    if (f.own || linked[f.family]) return;
+    linked[f.family] = true;
+    var l = document.createElement('link');
+    l.rel = 'stylesheet';
+    l.href = 'https://fonts.googleapis.com/css2?family=' + f.family.replace(/ /g, '+') + ':wght@' + f.weight + '&display=swap';
+    document.head.appendChild(l);
+  }
+
+  function fontButton(f) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.setAttribute('role', 'option'); b.textContent = f.label || f.family;
+    b.setAttribute('aria-selected', 'false');
+    b._font = f;
+    b.addEventListener('click', function () { pickFont(f, b); });
+    return b;
+  }
+  function pickFont(f, b) {
+    font = f;
+    Array.prototype.forEach.call($('fonts').querySelectorAll('button'), function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
+    $('font-out').textContent = f.label || f.family;
+    drawText();
+  }
+  function buildFonts() {
+    if ($('fonts').firstChild) return;
+    /* A font is only fetched once its button scrolls into view. */
+    var seen = 'IntersectionObserver' in window ? new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (!en.isIntersecting) return;
+        var f = en.target._font;
+        linkFont(f);
+        en.target.style.fontFamily = '"' + f.family + '", sans-serif';
+        en.target.style.fontWeight = f.weight;
+        seen.unobserve(en.target);
+      });
+    }, { root: $('fonts'), rootMargin: '120px' }) : null;
+    Object.keys(FONTS).forEach(function (group) {
+      var h = document.createElement('h3'); h.textContent = group; $('fonts').appendChild(h);
+      FONTS[group].forEach(function (pair) {
+        var f = { family: pair[0], weight: pair[1] }, b = fontButton(f);
+        if (f.family === font.family) { b.setAttribute('aria-selected', 'true'); font = f; }
+        $('fonts').appendChild(b);
+        if (seen) seen.observe(b);
+      });
+    });
+    $('font-out').textContent = font.family;
+  }
+
+  function paintText(txt, f, loaded) {
+    var lines = txt.split('\n'), size = 220, pad = 90, c = document.createElement('canvas'), x = c.getContext('2d');
+    var spec = f.weight + ' ' + size + 'px "' + f.family + '", sans-serif', wide = 1, i;
+    x.font = spec;
+    for (i = 0; i < lines.length; i++) {
+      var m = x.measureText(lines[i]);
+      wide = Math.max(wide, m.width, (m.actualBoundingBoxLeft || 0) + (m.actualBoundingBoxRight || 0));
+    }
+    c.width = Math.min(8000, Math.ceil(wide + pad * 2));
+    c.height = Math.ceil(lines.length * size * 1.2 + pad * 2);
+    x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    x.fillStyle = '#000'; x.font = spec; x.textAlign = 'center'; x.textBaseline = 'alphabetic';
+    for (i = 0; i < lines.length; i++) x.fillText(lines[i], c.width / 2, pad + size * 0.95 + i * size * 1.2);
+    source = c;
+    sourceName = txt.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30).toLowerCase() || 'text';
+    $('tag').textContent = 'Text in ' + (f.label || f.family);
+    $('font-note').textContent = loaded ? '' : 'This font did not load, so a standard one is shown. Check your connection and pick it again.';
+    hidden = []; shown = [];
+    run();
+  }
+
+  function drawText() {
+    if (!textMode) return;
+    var txt = $('text').value.replace(/\s+$/, ''), f = font, my = ++drawSeq;
+    if (!txt.trim()) {
+      $('stats').innerHTML = '<span class="warn">Type some text to convert.</span>';
+      $('download').disabled = $('share').disabled = true;
+      return;
+    }
+    linkFont(f);
+    var spec = f.weight + ' 220px "' + f.family + '"';
+    var wait = document.fonts && document.fonts.load ? document.fonts.load(spec, txt).catch(function () {}) : Promise.resolve();
+    $('stats').textContent = 'Loading font…';
+    Promise.race([wait, new Promise(function (r) { setTimeout(r, 6000); })]).then(function () {
+      if (my !== drawSeq || !textMode) return;
+      var ok = false;
+      try {
+        document.fonts.forEach(function (face) {
+          if (face.family.replace(/["']/g, '') === f.family && face.status === 'loaded') ok = true;
+        });
+      } catch (e) { ok = true; }
+      paintText(txt, f, ok);
+    });
+  }
+
+  function setSource() {
+    textMode = $('src-text').checked;
+    if (textMode) { buildFonts(); labels(); drawText(); return; }
+    drawSeq++;
+    source = picture.canvas; sourceName = picture.name; $('tag').textContent = picture.tag;
+    hidden = []; shown = [];
+    run();
+  }
+  $('src-image').addEventListener('change', setSource);
+  $('src-text').addEventListener('change', setSource);
+  $('text').addEventListener('input', function () { clearTimeout(textTimer); textTimer = setTimeout(drawText, 300); });
+
+  /* A font file from the device stays on the device; it is only used to draw the text. */
+  $('ownfont').addEventListener('click', function () { $('fontfile').click(); });
+  $('fontfile').addEventListener('change', function () {
+    var file = this.files[0]; this.value = '';
+    if (!file) return;
+    var name = 'Own font ' + (++ownCount);
+    file.arrayBuffer().then(function (buf) { return new FontFace(name, buf).load(); }).then(function (face) {
+      document.fonts.add(face);
+      var f = { family: name, weight: 400, own: true, label: file.name.replace(/\.[^.]+$/, '') }, b = fontButton(f);
+      b.style.fontFamily = '"' + name + '", sans-serif';
+      $('fonts').insertBefore(b, $('fonts').firstChild);
+      $('fonts').scrollTop = 0;
+      pickFont(f, b);
+    }).catch(function () {
+      $('font-note').textContent = 'That file could not be read as a font. Use a .ttf, .otf, .woff or .woff2 file.';
+    });
+  });
+
   source = sampleCanvas();
+  picture = { canvas: source, name: 'sample', tag: 'Sample image' };
   run();
 })();
 </script>
