@@ -80,6 +80,13 @@ select { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(
 .status { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .swatches i { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--line); display: inline-block; }
+.swatches button.sw { padding: 0; min-height: 0; width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; position: relative; }
+.swatches button.sw i { width: 22px; height: 22px; }
+.swatches button.sw.off i { opacity: 0.35; }
+.swatches button.sw.off::after { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; border-top: 2px solid var(--accent); transform: rotate(-45deg); }
+.hint { margin: 0; color: var(--muted); font-size: 0.88rem; min-height: 1.3em; }
+.mat .sheet path { cursor: default; }
+input[type=number] { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-height: 40px; width: 100%; }
 .warn { color: var(--accent); font-weight: 600; }
 details { color: var(--muted); font-size: 0.92rem; max-width: 65ch; }
 details summary { cursor: pointer; color: var(--ink); font-weight: 600; }
@@ -157,6 +164,11 @@ details li { margin: 4px 0; }
         </select>
         <small id="tile-note" hidden>Fills the 11.5 in area a Cricut can cut on a 12 × 12 mat.</small>
       </div>
+      <div class="row" id="width-row">
+        <label class="lbl" for="width">Width in inches</label>
+        <input type="number" id="width" min="0.25" max="24" step="0.25" inputmode="decimal" placeholder="Leave blank to size it in Design Space">
+        <small>Sets the real size of the design, trimmed to the artwork.</small>
+      </div>
       <div class="row" id="gap-row" hidden>
         <label class="lbl" for="gap">Space between copies</label>
         <select id="gap">
@@ -179,10 +191,12 @@ details li { margin: 4px 0; }
         <span class="swatches" id="swatches"></span>
         <label class="check"><input type="checkbox" id="lines"> Show cut lines only</label>
       </div>
+      <p class="hint" id="hint"></p>
       <details>
         <summary>Tips for Cricut</summary>
         <ul>
           <li>In Design Space choose Upload, then Upload Image, and pick the SVG. It arrives as a cut image with one layer per color.</li>
+          <li>In Color layers, tap a color swatch or a shape in the preview to leave that color out. This is how you fix a wrongly guessed background.</li>
           <li>Bold, high-contrast artwork with a plain background traces best. Photos work better in One color mode.</li>
           <li>Copies on a 12 × 12 mat lays out a grid sized to the 11.5 in cut area. If it uploads at a different size, set the width to 11.5 in.</li>
           <li>Resize in Design Space after uploading. SVGs scale without losing quality.</li>
@@ -203,6 +217,7 @@ details li { margin: 4px 0; }
   var sourceName = 'sample';
   var autoThreshold = true;   // follow the automatic cutoff until the slider is moved
   var result = null, timer = null;
+  var hidden = [], shown = [];   // colors switched off / on by hand
 
   function sampleCanvas() {
     var c = document.createElement('canvas'); c.width = 640; c.height = 480;
@@ -226,10 +241,10 @@ details li { margin: 4px 0; }
     var cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
     var c = document.createElement('canvas'); c.width = cw; c.height = ch;
     var x = c.getContext('2d', { willReadFrequently: true });
-    x.fillStyle = '#fff'; x.fillRect(0, 0, cw, ch);
     x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
     x.drawImage(source, 0, 0, cw, ch);
-    return x.getImageData(0, 0, cw, ch);
+    var d = x.getImageData(0, 0, cw, ch); d.upscale = k;
+    return d;
   }
 
   function mode() { return $('mode-color').checked ? 'color' : 'single'; }
@@ -242,6 +257,7 @@ details li { margin: 4px 0; }
     $('single-opts').hidden = mode() !== 'single';
     $('color-opts').hidden = mode() !== 'color';
     $('gap-row').hidden = $('tile-note').hidden = +$('tile').value < 2;
+    $('width-row').hidden = +$('tile').value > 1;
   }
 
   function run() {
@@ -251,7 +267,9 @@ details li { margin: 4px 0; }
     clearTimeout(timer);
     timer = setTimeout(function () {
       try {
-        result = ToSVG.convert(scaled(), {
+        var px = scaled();
+        result = ToSVG.convert(px, {
+          upscale: px.upscale,
           mode: mode(),
           threshold: autoThreshold ? null : +$('threshold').value,
           invert: $('invert').checked,
@@ -259,6 +277,8 @@ details li { margin: 4px 0; }
           dropBackground: $('dropbg').checked,
           smooth: +$('smooth').value,
           despeckle: +$('despeckle').value,
+          hidden: hidden, shown: shown,
+          widthIn: parseFloat($('width').value) || 0,
           tile: +$('tile').value,
           gapIn: +$('gap').value
         });
@@ -277,11 +297,19 @@ details li { margin: 4px 0; }
       } else {
         $('stats').textContent = result.layers.length + (result.layers.length === 1 ? ' layer' : ' layers') + ' · ' +
           shapes + (shapes === 1 ? ' shape' : ' shapes') + ' · ' + kb + ' KB' +
-          (result.copyIn ? ' · ' + result.copies + ' copies, each ' + result.copyIn.w.toFixed(2) + ' × ' + result.copyIn.h.toFixed(2) + ' in' : '');
+          (result.copyIn ? ' · ' + (result.copies > 1 ? result.copies + ' copies, each ' : '') + result.copyIn.w.toFixed(2) + ' × ' + result.copyIn.h.toFixed(2) + ' in' : '');
       }
-      $('swatches').innerHTML = result.layers.map(function (l) {
-        return '<i style="background:' + l.color + '" title="' + l.color + '"></i>';
-      }).join('');
+      if (mode() === 'color') {
+        $('swatches').innerHTML = result.palette.map(function (c) {
+          return '<button type="button" class="sw' + (c.hidden ? ' off' : '') + '" data-c="' + c.color + '" aria-pressed="' + !c.hidden +
+            '" aria-label="' + (c.hidden ? 'Add' : 'Remove') + ' color ' + c.color + '"><i style="background:' + c.color + '"></i></button>';
+        }).join('');
+      } else {
+        $('swatches').innerHTML = result.layers.map(function (l) { return '<i style="background:' + l.color + '"></i>'; }).join('');
+      }
+      $('hint').textContent = mode() === 'color'
+        ? 'Tap a color to remove it from the cut file. Tap it again to bring it back.'
+        : (result.lightArt ? 'Light artwork on a see-through background: the artwork itself is being cut.' : '');
       $('download').disabled = !shapes;
     }, 120);
   }
@@ -301,7 +329,7 @@ details li { margin: 4px 0; }
       source = c;
       sourceName = (file.name || 'image').replace(/\.[^.]+$/, '') || 'image';
       $('tag').textContent = file.name || 'Pasted image';
-      autoThreshold = true;
+      autoThreshold = true; hidden = []; shown = [];
       run();
     };
     img.onerror = function () {
@@ -331,6 +359,27 @@ details li { margin: 4px 0; }
     $(id).addEventListener('input', run);
     $(id).addEventListener('change', run);
   });
+  function toggleColor(c) {
+    if (!result || mode() !== 'color') return;
+    var entry = result.palette.filter(function (p) { return p.color === c; })[0];
+    if (!entry) return;
+    hidden = hidden.filter(function (v) { return v !== c; });
+    shown = shown.filter(function (v) { return v !== c; });
+    (entry.hidden ? shown : hidden).push(c);
+    run();
+  }
+  $('swatches').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-c]');
+    if (b) toggleColor(b.getAttribute('data-c'));
+  });
+  $('sheet').addEventListener('click', function (e) {
+    var p = e.target.closest('path');
+    if (p) toggleColor(p.getAttribute('fill'));
+  });
+  ['colors', 'detail'].forEach(function (id) {
+    $(id).addEventListener('change', function () { hidden = []; shown = []; });
+  });
+  $('width').addEventListener('input', run);
   $('lines').addEventListener('change', function () { $('mat').classList.toggle('lines', this.checked); });
 
   $('download').addEventListener('click', function () {
