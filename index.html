@@ -74,7 +74,7 @@ select { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(
   background-image: linear-gradient(var(--mat-grid) 1px, transparent 1px), linear-gradient(90deg, var(--mat-grid) 1px, transparent 1px);
   background-size: 24px 24px; border-radius: 10px; padding: 24px; min-height: 300px; display: grid; place-items: center; position: relative; }
 .mat .sheet { background: #fff; padding: 0; line-height: 0; box-shadow: 0 2px 10px rgba(0,0,0,0.25); max-width: 100%; }
-.mat svg { display: block; width: 100%; height: auto; max-height: 62vh; }
+.mat svg { display: block; width: 100%; height: auto; max-height: 62vh; max-width: 100%; }
 .mat.lines .sheet path { fill: none !important; stroke: #d8432f; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .tag { position: absolute; left: 10px; top: 8px; font-size: 0.75rem; font-weight: 600; color: #fff; background: rgba(0,0,0,0.35); padding: 2px 8px; border-radius: 99px; }
 .status { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
@@ -146,6 +146,26 @@ details li { margin: 4px 0; }
         </select>
       </div>
 
+      <div class="row">
+        <label class="lbl" for="tile">Copies on a 12 × 12 mat</label>
+        <select id="tile">
+          <option value="1" selected>Just one, original size</option>
+          <option value="2">2 × 2 (4 copies)</option>
+          <option value="3">3 × 3 (9 copies)</option>
+          <option value="4">4 × 4 (16 copies)</option>
+          <option value="5">5 × 5 (25 copies)</option>
+        </select>
+        <small id="tile-note" hidden>Fills the 11.5 in area a Cricut can cut on a 12 × 12 mat.</small>
+      </div>
+      <div class="row" id="gap-row" hidden>
+        <label class="lbl" for="gap">Space between copies</label>
+        <select id="gap">
+          <option value="0.1">Tight, 0.1 in</option>
+          <option value="0.25" selected>Normal, 0.25 in</option>
+          <option value="0.5">Wide, 0.5 in</option>
+        </select>
+      </div>
+
       <button type="button" class="primary" id="download" disabled>Download SVG</button>
     </section>
 
@@ -164,6 +184,7 @@ details li { margin: 4px 0; }
         <ul>
           <li>In Design Space choose Upload, then Upload Image, and pick the SVG. It arrives as a cut image with one layer per color.</li>
           <li>Bold, high-contrast artwork with a plain background traces best. Photos work better in One color mode.</li>
+          <li>Copies on a 12 × 12 mat lays out a grid sized to the 11.5 in cut area. If it uploads at a different size, set the width to 11.5 in.</li>
           <li>Resize in Design Space after uploading. SVGs scale without losing quality.</li>
           <li>If small pieces would be hard to weed, raise Remove specks or lower Detail.</li>
         </ul>
@@ -220,6 +241,7 @@ details li { margin: 4px 0; }
     $('despeckle-out').textContent = +$('despeckle').value ? $('despeckle').value + ' px' : 'Off';
     $('single-opts').hidden = mode() !== 'single';
     $('color-opts').hidden = mode() !== 'color';
+    $('gap-row').hidden = $('tile-note').hidden = +$('tile').value < 2;
   }
 
   function run() {
@@ -236,7 +258,9 @@ details li { margin: 4px 0; }
           colors: +$('colors').value,
           dropBackground: $('dropbg').checked,
           smooth: +$('smooth').value,
-          despeckle: +$('despeckle').value
+          despeckle: +$('despeckle').value,
+          tile: +$('tile').value,
+          gapIn: +$('gap').value
         });
       } catch (e) {
         result = null;
@@ -252,7 +276,8 @@ details li { margin: 4px 0; }
         $('stats').innerHTML = '<span class="warn">Nothing to cut with these settings. Move the cutoff or lower Remove specks.</span>';
       } else {
         $('stats').textContent = result.layers.length + (result.layers.length === 1 ? ' layer' : ' layers') + ' · ' +
-          shapes + (shapes === 1 ? ' shape' : ' shapes') + ' · ' + kb + ' KB';
+          shapes + (shapes === 1 ? ' shape' : ' shapes') + ' · ' + kb + ' KB' +
+          (result.copyIn ? ' · ' + result.copies + ' copies, each ' + result.copyIn.w.toFixed(2) + ' × ' + result.copyIn.h.toFixed(2) + ' in' : '');
       }
       $('swatches').innerHTML = result.layers.map(function (l) {
         return '<i style="background:' + l.color + '" title="' + l.color + '"></i>';
@@ -302,7 +327,7 @@ details li { margin: 4px 0; }
   });
 
   $('threshold').addEventListener('input', function () { autoThreshold = false; run(); });
-  ['invert', 'colors', 'dropbg', 'smooth', 'despeckle', 'detail', 'mode-single', 'mode-color'].forEach(function (id) {
+  ['invert', 'colors', 'dropbg', 'smooth', 'despeckle', 'detail', 'tile', 'gap', 'mode-single', 'mode-color'].forEach(function (id) {
     $(id).addEventListener('input', run);
     $(id).addEventListener('change', run);
   });
@@ -313,7 +338,7 @@ details li { margin: 4px 0; }
     var blob = new Blob([result.svg], { type: 'image/svg+xml' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = sourceName + '.svg';
+    a.download = sourceName + (result.copies > 1 ? '-' + $('tile').value + 'x' + $('tile').value : '') + '.svg';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
   });

@@ -76,27 +76,28 @@
     return '#' + h(c.r) + h(c.g) + h(c.b);
   }
 
-  function num(v) { return String(Math.round(v * 10) / 10); }
-
-  /* One closed subpath. Holes are written backwards so they punch out under both fill rules. */
-  function subpath(segs, reverse) {
-    var d = '', i, s;
+  /* One closed subpath, scaled by t.k and moved by t.x, t.y.
+     Holes are written backwards so they punch out under both fill rules. */
+  function subpath(segs, reverse, t) {
+    var d = '', i, s, m = t.k === 1 ? 10 : 100;
+    function X(v) { return String(Math.round((v * t.k + t.x) * m) / m); }
+    function Y(v) { return String(Math.round((v * t.k + t.y) * m) / m); }
     if (!segs.length) return d;
     if (!reverse) {
-      d = 'M' + num(segs[0].x1) + ' ' + num(segs[0].y1);
+      d = 'M' + X(segs[0].x1) + ' ' + Y(segs[0].y1);
       for (i = 0; i < segs.length; i++) {
         s = segs[i];
-        d += s.type + num(s.x2) + ' ' + num(s.y2);
-        if (s.type === 'Q') d += ' ' + num(s.x3) + ' ' + num(s.y3);
+        d += s.type + X(s.x2) + ' ' + Y(s.y2);
+        if (s.type === 'Q') d += ' ' + X(s.x3) + ' ' + Y(s.y3);
       }
     } else {
       s = segs[segs.length - 1];
-      d = s.type === 'Q' ? 'M' + num(s.x3) + ' ' + num(s.y3) : 'M' + num(s.x2) + ' ' + num(s.y2);
+      d = s.type === 'Q' ? 'M' + X(s.x3) + ' ' + Y(s.y3) : 'M' + X(s.x2) + ' ' + Y(s.y2);
       for (i = segs.length - 1; i >= 0; i--) {
         s = segs[i];
         d += s.type;
-        if (s.type === 'Q') d += num(s.x2) + ' ' + num(s.y2) + ' ';
-        d += num(s.x1) + ' ' + num(s.y1);
+        if (s.type === 'Q') d += X(s.x2) + ' ' + Y(s.y2) + ' ';
+        d += X(s.x1) + ' ' + Y(s.y1);
       }
     }
     return d + 'Z';
@@ -132,7 +133,8 @@
 
   /* imgd: {width, height, data} (RGBA). Returns {svg, layers:[{color, shapes}], width, height, threshold}.
      opts: mode 'single' | 'color', threshold (0-255 or null = auto), invert, colors (2-8),
-           smooth (0-4), despeckle (0-64), dropBackground, fill (single-colour hex). */
+           smooth (0-4), despeckle (0-64), dropBackground, fill (single-colour hex),
+           tile (copies per row, 1 = off), sheetIn (sheet side in inches), gapIn (space between copies). */
   function convert(imgd, opts) {
     var IT = getTracer();
     var w = imgd.width, h = imgd.height;
@@ -188,27 +190,62 @@
       keep = function (c, n) { return !bgs[n]; };
     }
 
-    var layers = [];
+    var layers = [], box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    function grow(px, py) {
+      if (px < box.x0) box.x0 = px; if (px > box.x1) box.x1 = px;
+      if (py < box.y0) box.y0 = py; if (py > box.y1) box.y1 = py;
+    }
     for (var l = 0; l < td.layers.length; l++) {
       if (!keep(td.palette[l], l)) continue;
-      var d = '', shapes = 0;
+      var paths = [], shapes = 0;
       for (var pi = 0; pi < td.layers[l].length; pi++) {
         var path = td.layers[l][pi];
-        d += subpath(path.segments, !!path.isholepath);
+        if (!path.segments.length) continue;
+        paths.push(path);
         if (!path.isholepath) shapes++;
+        for (var si = 0; si < path.segments.length; si++) {
+          var sg = path.segments[si];
+          grow(sg.x1, sg.y1); grow(sg.x2, sg.y2);
+          if (sg.type === 'Q') grow(sg.x3, sg.y3);
+        }
       }
       if (!shapes) continue;
       var color = opts.mode === 'single' ? (opts.fill || '#000000') : hex(td.palette[l]);
-      layers.push({ color: color, shapes: shapes, d: d });
+      layers.push({ color: color, shapes: shapes, paths: paths });
     }
-    /* Darkest first reads naturally in the layer list. */
-    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h +
-      '" viewBox="0 0 ' + w + ' ' + h + '">\n';
-    layers.forEach(function (ly, n) {
-      svg += '<path id="layer-' + (n + 1) + '" fill="' + ly.color + '" fill-rule="evenodd" d="' + ly.d + '"/>\n';
+
+    /* Where each copy goes. One copy keeps the traced pixel size; a grid fills a square
+       sheet measured in 1/72 inch, the unit Cricut Design Space reads SVG sizes in. */
+    var n = Math.max(1, opts.tile || 1), places = [{ k: 1, x: 0, y: 0 }];
+    var outW = w, outH = h, copyIn = null;
+    if (n > 1 && layers.length) {
+      var sheet = (opts.sheetIn || 11.5) * 72, gap = (opts.gapIn == null ? 0.25 : opts.gapIn) * 72;
+      var cell = (sheet - gap * (n - 1)) / n;
+      var bw = Math.max(1, box.x1 - box.x0), bh = Math.max(1, box.y1 - box.y0);
+      var k = Math.min(cell / bw, cell / bh);
+      places = [];
+      for (var gy = 0; gy < n; gy++) for (var gx = 0; gx < n; gx++) {
+        places.push({ k: k,
+          x: gx * (cell + gap) + (cell - bw * k) / 2 - box.x0 * k,
+          y: gy * (cell + gap) + (cell - bh * k) / 2 - box.y0 * k });
+      }
+      outW = outH = Math.round(sheet);
+      copyIn = { w: bw * k / 72, h: bh * k / 72 };
+    }
+
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + outW + '" height="' + outH +
+      '" viewBox="0 0 ' + outW + ' ' + outH + '">\n';
+    layers.forEach(function (ly, li) {
+      var d = '';
+      places.forEach(function (t) {
+        ly.paths.forEach(function (pt) { d += subpath(pt.segments, !!pt.isholepath, t); });
+      });
+      delete ly.paths;
+      svg += '<path id="layer-' + (li + 1) + '" fill="' + ly.color + '" fill-rule="evenodd" d="' + d + '"/>\n';
     });
     svg += '</svg>\n';
-    return { svg: svg, layers: layers, width: w, height: h, threshold: threshold };
+    return { svg: svg, layers: layers, width: outW, height: outH, threshold: threshold,
+             copies: places.length, copyIn: copyIn };
   }
 
   var api = { convert: convert, otsuThreshold: otsuThreshold };
