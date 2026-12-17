@@ -106,6 +106,7 @@ details li { margin: 4px 0; }
 </head>
 <body>
 <main>
+  <!-- version shown at the bottom of the page so a stale copy is easy to spot -->
   <header>
     <h1>to<span>SVG</span> cut file maker</h1>
     <p>Turn a JPG, a PNG or your own text into a clean SVG you can upload to Cricut Design Space. Everything runs in your browser, so your image never leaves your device.</p>
@@ -177,6 +178,8 @@ details li { margin: 4px 0; }
         <div class="top"><label class="lbl" for="thicken">Thicken lines</label><output id="thicken-out" for="thicken"></output></div>
         <input type="range" id="thicken" min="0" max="6" value="0">
         <small>Grows every shape a little so fine lines survive cutting.</small>
+        <label class="check"><input type="checkbox" id="fixthin"> Widen only the parts thinner than 1/16 in</label>
+        <small id="fixthin-note">Works once a width in inches or a set of copies is chosen.</small>
       </div>
       <div class="row">
         <div class="top"><label class="lbl" for="despeckle">Remove specks</label><output id="despeckle-out" for="despeckle"></output></div>
@@ -257,6 +260,7 @@ details li { margin: 4px 0; }
       </details>
     </section>
   </div>
+  <p class="hint" id="version">Version 9 · 16 Dec 2026</p>
 </main>
 
 <script src="vendor/imagetracer_v1.2.6.js"></script>
@@ -336,6 +340,7 @@ details li { margin: 4px 0; }
           smooth: +$('smooth').value,
           despeckle: +$('despeckle').value,
           thicken: +$('thicken').value,
+          fixThin: $('fixthin').checked,
           local: !textMode && $('local').checked,
           hidden: hidden, shown: shown,
           widthIn: parseFloat($('width').value) || 0,
@@ -373,8 +378,13 @@ details li { margin: 4px 0; }
         ? 'Tap a color to remove it from the cut file. Tap it again to bring it back.'
         : (result.lightArt ? 'Light artwork on a see-through background: the artwork itself is being cut.' : '');
       $('thin-note').textContent = result.thin
-        ? 'Pink marks parts thinner than about 1/16 in at this size. They may tear when cut or weeded. Try Thicken lines or a larger size.'
+        ? (result.widened
+            ? 'Narrow parts were widened, but the pink ones are still under about 1/16 in. Try Thicken lines or a larger size.'
+            : 'Pink marks parts thinner than about 1/16 in at this size. They may tear when cut or weeded. Turn on "Widen only the parts thinner than 1/16 in", or use a larger size.')
         : '';
+      $('fixthin-note').textContent = result.widened ? 'Narrow parts were widened to about 1/16 in. Everything else is unchanged.'
+        : (result.copyIn ? ($('fixthin').checked ? 'Nothing is thinner than 1/16 in at this size.' : 'Leaves parts that are already wide enough untouched.')
+                         : 'Works once a width in inches or a set of copies is chosen.');
       $('download').disabled = $('share').disabled = !shapes;
       $('saved').textContent = '';
     }, 120);
@@ -423,7 +433,7 @@ details li { margin: 4px 0; }
   });
 
   $('threshold').addEventListener('input', function () { autoThreshold = false; run(); });
-  ['invert', 'local', 'thicken', 'colors', 'dropbg', 'smooth', 'despeckle', 'detail', 'tile', 'gap', 'layout', 'mode-single', 'mode-color'].forEach(function (id) {
+  ['invert', 'local', 'thicken', 'fixthin', 'colors', 'dropbg', 'smooth', 'despeckle', 'detail', 'tile', 'gap', 'layout', 'mode-single', 'mode-color'].forEach(function (id) {
     $(id).addEventListener('input', run);
     $(id).addEventListener('change', run);
   });

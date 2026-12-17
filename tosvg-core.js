@@ -125,6 +125,67 @@
     for (i = 0; i < n; i++) if (inside[i] && d[i] > back) into[i] = 255;
   }
 
+  /* Mask of what to add so that no part of the shape is narrower than 2 * r pixels.
+     Finds the narrow parts, takes their centre line (the ridge of the distance to the edge)
+     and draws it with a round brush of radius r. Wide parts are left exactly as they were. */
+  function widenThin(inside, w, h, r) {
+    var n = inside.length, i, flag = new Uint8Array(n);
+    for (i = 0; i < n; i++) flag[i] = inside[i] ? 0 : 1;
+    var d = distSq(flag, w, h), any = false;
+    for (i = 0; i < n; i++) { flag[i] = d[i] > r * r ? 1 : 0; if (flag[i]) any = true; }
+    var thin = new Uint8Array(n), count = 0;
+    if (any) {
+      var back = distSq(flag, w, h), lim = (r + 1.5) * (r + 1.5);
+      for (i = 0; i < n; i++) if (inside[i] && back[i] > lim) { thin[i] = 1; count++; }
+    } else {
+      for (i = 0; i < n; i++) if (inside[i]) { thin[i] = 1; count++; }
+    }
+    if (!count) return null;
+    /* Ignore tiny thin bits such as the very tips of sharp corners. */
+    var stack = new Int32Array(count), minArea = Math.max(6, 3 * r * r), x, y, p, q, sp, k;
+    for (i = 0; i < n; i++) {
+      if (thin[i] !== 1) continue;
+      var members = [i]; thin[i] = 2; sp = 0; stack[sp++] = i;
+      while (sp) {
+        p = stack[--sp]; x = p % w; y = (p - x) / w;
+        var nb = [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1];
+        for (k = 0; k < 4; k++) { q = nb[k]; if (q >= 0 && thin[q] === 1) { thin[q] = 2; stack[sp++] = q; members.push(q); } }
+      }
+      if (members.length < minArea) for (k = 0; k < members.length; k++) thin[members[k]] = 0;
+    }
+    var ridge = new Uint8Array(n), found = false, pairs = [[-1, 0, 1, 0], [0, -1, 0, 1], [-1, -1, 1, 1], [1, -1, -1, 1]];
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      p = y * w + x;
+      if (!thin[p]) continue;
+      for (k = 0; k < 4; k++) {
+        var ax = x + pairs[k][0], ay = y + pairs[k][1], bx = x + pairs[k][2], by = y + pairs[k][3];
+        if (ax < 0 || bx < 0 || ax >= w || bx >= w || ay < 0 || by < 0 || ay >= h || by >= h) continue;
+        var da = d[ay * w + ax], db = d[by * w + bx], dp = d[p];
+        if ((dp >= da && dp > db) || (dp > da && dp >= db)) { ridge[p] = 1; found = true; break; }
+      }
+    }
+    if (!found) return null;
+    /* At a blunt end the centre line forks towards the corners. Drop those forks (points much
+       closer to the edge than the centre line nearby), or the ends would swell into knobs. */
+    var keepR = new Uint8Array(n);
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      p = y * w + x;
+      if (!ridge[p]) continue;
+      var top = 0;
+      for (var yy = Math.max(0, y - r); yy <= Math.min(h - 1, y + r); yy++) {
+        for (var xx = Math.max(0, x - r); xx <= Math.min(w - 1, x + r); xx++) {
+          q = yy * w + xx;
+          if (ridge[q] && d[q] > top) top = d[q];
+        }
+      }
+      if (d[p] >= 0.45 * top) keepR[p] = 1;   // squared distances: about two thirds of the half-width
+    }
+    ridge = keepR;
+    var reach = distSq(ridge, w, h), add = new Uint8Array(n);
+    for (i = 0; i < n; i++) add[i] = reach[i] <= r * r ? 1 : 0;
+    return add;
+  }
+
   /* Otsu's method: the brightness cutoff that best separates dark from light. */
   function otsuThreshold(g) {
     var hist = new Array(256).fill(0), i;
@@ -329,7 +390,8 @@
            widthIn (width of a single copy in inches; leave out to keep pixel size),
            upscale (how much the source was enlarged before tracing; widens the smoothing),
            thicken (0-6 steps of growing every shape), local (local cutoff, single mode),
-           minWidthIn (narrowest part that cuts cleanly, default 1/16 in).
+           minWidthIn (narrowest part that cuts cleanly, default 1/16 in),
+           fixThin (widen only the parts narrower than minWidthIn; needs a real size).
      Returns {svg, layers, palette, width, height, threshold, copies, copyIn, lightArt}. */
   function convert(imgd, opts) {
     var w = imgd.width, h = imgd.height, n = w * h, src = imgd.data;
@@ -387,7 +449,7 @@
       growField(g, w, h, grow);
       smoothKeepingThin(g, w, h, opts.smooth * up, margin, 0);
       traced.push({ color: opts.fill || '#000000', loops: traceField(g, w, h, level, opts.despeckle, eps),
-                    inside: insideOf(g, level) });
+                    inside: insideOf(g, level), field: g, level: level });
     } else {
       var IT = getTracer();
       for (i = 0; i < n; i++) {
@@ -457,11 +519,13 @@
         growField(field, w, h, grow);
         smoothKeepingThin(field, w, h, Math.max(1, Math.min(opts.smooth, 2)) * up, 25, 1);
         traced.push({ color: hx, loops: traceField(field, w, h, 127.5, opts.despeckle, eps),
-                      inside: insideOf(field, 127.5) });
+                      inside: insideOf(field, 127.5), field: opts.fixThin ? new Float32Array(field) : null, level: 127.5 });
       }
     }
 
-    var layers = [], box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    var layers, box;
+    function measure() {
+    layers = []; box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
     traced.forEach(function (ly) {
       var shapes = 0;
       ly.loops.forEach(function (lp) {
@@ -473,11 +537,13 @@
       });
       if (shapes) layers.push({ color: ly.color, shapes: shapes, loops: ly.loops, inside: ly.inside });
     });
+    }
 
     /* Where each copy goes. Sizes in inches are written in 1/72 inch units, the scale
        Cricut Design Space expects. Without a size the traced pixel size is kept. */
-    var tile = Math.max(1, opts.tile || 1), places = [{ k: 1, x: 0, y: 0 }];
-    var outW = w, outH = h, copyIn = null, gridOut = null;
+    var tile = Math.max(1, opts.tile || 1), places, outW, outH, copyIn, gridOut;
+    function arrange() {
+    places = [{ k: 1, x: 0, y: 0 }]; outW = w; outH = h; copyIn = null; gridOut = null;
     if (layers.length) {
       var bw = Math.max(1, box.x1 - box.x0), bh = Math.max(1, box.y1 - box.y0), k;
       if (tile > 1) {
@@ -509,9 +575,29 @@
         copyIn = { w: bw * k / 72, h: bh * k / 72 };
       }
     }
+    }
+    measure(); arrange();
+
+    /* Optional: widen only the parts that are too narrow to cut, leaving the rest untouched. */
+    var minIn = opts.minWidthIn || 0.0625, widened = false;
+    if (opts.fixThin && copyIn) {
+      var fr = Math.ceil((minIn / 2) * 72 / places[0].k);
+      if (fr >= 2) traced.forEach(function (ly) {
+        var add = ly.field ? widenThin(ly.inside, w, h, fr) : null;
+        if (!add) return;
+        var gf = new Float32Array(n), q;
+        for (q = 0; q < n; q++) gf[q] = add[q] ? 255 : 0;
+        blurField(gf, w, h, 1, 2);
+        for (q = 0; q < n; q++) { var nv = ly.level + gf[q] - 127.5; if (nv > ly.field[q]) ly.field[q] = nv; }
+        ly.loops = traceField(ly.field, w, h, ly.level, opts.despeckle, eps);
+        ly.inside = insideOf(ly.field, ly.level);
+        widened = true;
+      });
+      if (widened) { measure(); arrange(); }
+    }
 
     /* With a real size known, find the parts too narrow to cut and weed cleanly. */
-    var thinD = '', thinCount = 0, minIn = opts.minWidthIn || 0.0625;
+    var thinD = '', thinCount = 0;
     if (copyIn) {
       var rad = Math.round(0.9 * (minIn / 2) * 72 / places[0].k);
       if (rad >= 1) {
@@ -537,7 +623,7 @@
     var svg = head + body + '</svg>\n';
     /* The preview adds the too-thin areas on top; the downloaded file never contains them. */
     var preview = thinD ? head + body + '<path class="thin" fill-rule="evenodd" d="' + thinD + '"/>\n</svg>\n' : svg;
-    return { svg: svg, preview: preview, thin: thinCount, minWidthIn: minIn,
+    return { svg: svg, preview: preview, thin: thinCount, widened: widened, minWidthIn: minIn,
              layers: layers, palette: palette, width: outW, height: outH, threshold: threshold,
              copies: places.length, copyIn: copyIn, grid: gridOut, lightArt: lightArt && opts.mode === 'single' };
   }
