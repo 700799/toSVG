@@ -196,17 +196,25 @@ details li { margin: 4px 0; }
         <label class="lbl" for="tile">Copies on a 12 × 12 mat</label>
         <select id="tile">
           <option value="1" selected>Just one, original size</option>
-          <option value="2">2 × 2 (4 copies)</option>
-          <option value="3">3 × 3 (9 copies)</option>
-          <option value="4">4 × 4 (16 copies)</option>
-          <option value="5">5 × 5 (25 copies)</option>
+          <option value="2">2 across</option>
+          <option value="3">3 across</option>
+          <option value="4">4 across</option>
+          <option value="5">5 across</option>
         </select>
-        <small id="tile-note" hidden>Fills the 11.5 in area a Cricut can cut on a 12 × 12 mat.</small>
+        <small id="tile-note" hidden>Sized to the 11.5 in area a Cricut can cut on a 12 × 12 mat.</small>
       </div>
       <div class="row" id="width-row">
         <label class="lbl" for="width">Width in inches</label>
         <input type="number" id="width" min="0.25" max="24" step="0.25" inputmode="decimal" placeholder="Leave blank to size it in Design Space">
         <small>Sets the real size of the design, trimmed to the artwork.</small>
+      </div>
+      <div class="row" id="layout-row" hidden>
+        <label class="lbl" for="layout">Arrange copies</label>
+        <select id="layout">
+          <option value="tight" selected>Close together, no wasted height</option>
+          <option value="fill">Fill the mat, add extra rows that fit</option>
+          <option value="even">Even squares</option>
+        </select>
       </div>
       <div class="row" id="gap-row" hidden>
         <label class="lbl" for="gap">Space between copies</label>
@@ -306,7 +314,7 @@ details li { margin: 4px 0; }
     $('color-opts').hidden = mode() !== 'color';
     $('text-opts').hidden = !textMode;
     $('drop').hidden = $('cut-style').hidden = $('detail-row').hidden = textMode;
-    $('gap-row').hidden = $('tile-note').hidden = +$('tile').value < 2;
+    $('layout-row').hidden = $('gap-row').hidden = $('tile-note').hidden = +$('tile').value < 2;
     $('width-row').hidden = +$('tile').value > 1;
   }
 
@@ -332,7 +340,8 @@ details li { margin: 4px 0; }
           hidden: hidden, shown: shown,
           widthIn: parseFloat($('width').value) || 0,
           tile: +$('tile').value,
-          gapIn: +$('gap').value
+          gapIn: +$('gap').value,
+          layout: $('layout').value
         });
       } catch (e) {
         result = null;
@@ -349,7 +358,8 @@ details li { margin: 4px 0; }
       } else {
         $('stats').textContent = result.layers.length + (result.layers.length === 1 ? ' layer' : ' layers') + ' · ' +
           shapes + (shapes === 1 ? ' shape' : ' shapes') + ' · ' + kb + ' KB' +
-          (result.copyIn ? ' · ' + (result.copies > 1 ? result.copies + ' copies, each ' : '') + result.copyIn.w.toFixed(2) + ' × ' + result.copyIn.h.toFixed(2) + ' in' : '');
+          (result.copyIn ? ' · ' + (result.grid ? result.grid.cols + ' across × ' + result.grid.rows + ' down, each ' : '') + result.copyIn.w.toFixed(2) + ' × ' + result.copyIn.h.toFixed(2) + ' in' +
+            (result.grid ? ' · sheet ' + result.grid.w.toFixed(2) + ' × ' + result.grid.h.toFixed(2) + ' in' : '') : '');
       }
       if (mode() === 'color') {
         $('swatches').innerHTML = result.palette.map(function (c) {
@@ -413,7 +423,7 @@ details li { margin: 4px 0; }
   });
 
   $('threshold').addEventListener('input', function () { autoThreshold = false; run(); });
-  ['invert', 'local', 'thicken', 'colors', 'dropbg', 'smooth', 'despeckle', 'detail', 'tile', 'gap', 'mode-single', 'mode-color'].forEach(function (id) {
+  ['invert', 'local', 'thicken', 'colors', 'dropbg', 'smooth', 'despeckle', 'detail', 'tile', 'gap', 'layout', 'mode-single', 'mode-color'].forEach(function (id) {
     $(id).addEventListener('input', run);
     $(id).addEventListener('change', run);
   });

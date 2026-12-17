@@ -325,6 +325,7 @@
            smooth (0-4), despeckle (0-64), dropBackground, fill (single-color hex),
            hidden / shown (hex colors turned off / on by hand in color mode),
            tile (copies per row, 1 = off), sheetIn (sheet side in inches), gapIn,
+           layout ('even' square cells, 'tight' rows closed up, 'fill' as many as fit),
            widthIn (width of a single copy in inches; leave out to keep pixel size),
            upscale (how much the source was enlarged before tracing; widens the smoothing),
            thicken (0-6 steps of growing every shape), local (local cutoff, single mode),
@@ -476,20 +477,30 @@
     /* Where each copy goes. Sizes in inches are written in 1/72 inch units, the scale
        Cricut Design Space expects. Without a size the traced pixel size is kept. */
     var tile = Math.max(1, opts.tile || 1), places = [{ k: 1, x: 0, y: 0 }];
-    var outW = w, outH = h, copyIn = null;
+    var outW = w, outH = h, copyIn = null, gridOut = null;
     if (layers.length) {
       var bw = Math.max(1, box.x1 - box.x0), bh = Math.max(1, box.y1 - box.y0), k;
       if (tile > 1) {
         var sheet = (opts.sheetIn || 11.5) * 72, gap = (opts.gapIn == null ? 0.25 : opts.gapIn) * 72;
         var cell = (sheet - gap * (tile - 1)) / tile;
         k = Math.min(cell / bw, cell / bh);
-        places = [];
-        for (var gy = 0; gy < tile; gy++) for (var gx = 0; gx < tile; gx++) {
-          places.push({ k: k,
-            x: gx * (cell + gap) + (cell - bw * k) / 2 - box.x0 * k,
-            y: gy * (cell + gap) + (cell - bh * k) / 2 - box.y0 * k });
+        /* 'even' keeps square cells. 'tight' closes the rows and columns up to the artwork.
+           'fill' does the same and then adds as many extra rows or columns as the sheet holds. */
+        var layout = opts.layout || 'even', cw = cell, ch = cell, cols = tile, rows = tile;
+        if (layout !== 'even') { cw = bw * k; ch = bh * k; }
+        if (layout === 'fill') {
+          cols = Math.max(tile, Math.floor((sheet + gap + 0.01) / (cw + gap)));
+          rows = Math.max(tile, Math.floor((sheet + gap + 0.01) / (ch + gap)));
         }
-        outW = outH = Math.round(sheet);
+        places = [];
+        for (var gy = 0; gy < rows; gy++) for (var gx = 0; gx < cols; gx++) {
+          places.push({ k: k,
+            x: gx * (cw + gap) + (cw - bw * k) / 2 - box.x0 * k,
+            y: gy * (ch + gap) + (ch - bh * k) / 2 - box.y0 * k });
+        }
+        outW = Math.round((cols * (cw + gap) - gap) * 100) / 100;
+        outH = Math.round((rows * (ch + gap) - gap) * 100) / 100;
+        gridOut = { cols: cols, rows: rows, w: outW / 72, h: outH / 72 };
         copyIn = { w: bw * k / 72, h: bh * k / 72 };
       } else if (opts.widthIn > 0) {
         k = opts.widthIn * 72 / bw;
@@ -528,7 +539,7 @@
     var preview = thinD ? head + body + '<path class="thin" fill-rule="evenodd" d="' + thinD + '"/>\n</svg>\n' : svg;
     return { svg: svg, preview: preview, thin: thinCount, minWidthIn: minIn,
              layers: layers, palette: palette, width: outW, height: outH, threshold: threshold,
-             copies: places.length, copyIn: copyIn, lightArt: lightArt && opts.mode === 'single' };
+             copies: places.length, copyIn: copyIn, grid: gridOut, lightArt: lightArt && opts.mode === 'single' };
   }
 
   var api = { convert: convert, otsuThreshold: otsuThreshold };
