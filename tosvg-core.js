@@ -20,27 +20,109 @@
     return g;
   }
 
-  /* Separable box blur, run twice (close to a gaussian). */
-  function blurField(g, w, h, r) {
+  /* Separable box blur with a sliding window, so the cost does not grow with the radius.
+     Two passes come close to a gaussian. */
+  function blurField(g, w, h, r, passes) {
+    r = Math.round(r);
     if (r < 1) return g;
-    var tmp = new Float32Array(g.length), x, y, k, s, n;
-    for (var pass = 0; pass < 2; pass++) {
+    var tmp = new Float32Array(g.length), x, y, s, n, row, add, rem, k;
+    for (var pass = 0; pass < (passes || 2); pass++) {
       for (y = 0; y < h; y++) {
+        row = y * w; s = 0; n = 0;
+        for (k = 0; k <= r && k < w; k++) { s += g[row + k]; n++; }
         for (x = 0; x < w; x++) {
-          s = 0; n = 0;
-          for (k = -r; k <= r; k++) { var xx = x + k; if (xx >= 0 && xx < w) { s += g[y * w + xx]; n++; } }
-          tmp[y * w + x] = s / n;
+          tmp[row + x] = s / n;
+          add = x + r + 1; rem = x - r;
+          if (add < w) { s += g[row + add]; n++; }
+          if (rem >= 0) { s -= g[row + rem]; n--; }
         }
       }
       for (x = 0; x < w; x++) {
+        s = 0; n = 0;
+        for (k = 0; k <= r && k < h; k++) { s += tmp[k * w + x]; n++; }
         for (y = 0; y < h; y++) {
-          s = 0; n = 0;
-          for (k = -r; k <= r; k++) { var yy = y + k; if (yy >= 0 && yy < h) { s += tmp[yy * w + x]; n++; } }
           g[y * w + x] = s / n;
+          add = y + r + 1; rem = y - r;
+          if (add < h) { s += tmp[add * w + x]; n++; }
+          if (rem >= 0) { s -= tmp[rem * w + x]; n--; }
         }
       }
     }
     return g;
+  }
+
+  /* Grow the bright (inside) areas of a field by r pixels in every direction. */
+  function growField(g, w, h, r) {
+    if (r < 1) return g;
+    var tmp = new Float32Array(g.length), x, y, k, m, v;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      m = -Infinity;
+      for (k = Math.max(0, x - r); k <= Math.min(w - 1, x + r); k++) { v = g[y * w + k]; if (v > m) m = v; }
+      tmp[y * w + x] = m;
+    }
+    for (x = 0; x < w; x++) for (y = 0; y < h; y++) {
+      m = -Infinity;
+      for (k = Math.max(0, y - r); k <= Math.min(h - 1, y + r); k++) { v = tmp[k * w + x]; if (v > m) m = v; }
+      g[y * w + x] = m;
+    }
+    return g;
+  }
+
+  /* Smooth a field without losing narrow strokes: the blurred field decides the outline,
+     but anything that is clearly inside before blurring stays inside. */
+  function smoothKeepingThin(f, w, h, r, margin, sharpR) {
+    if (r < 1) return f;
+    var sharp = new Float32Array(f);
+    if (sharpR) blurField(sharp, w, h, sharpR, 1);
+    blurField(f, w, h, r, 2);
+    for (var i = 0; i < f.length; i++) { var v = sharp[i] - margin; if (v > f[i]) f[i] = v; }
+    return f;
+  }
+
+  /* Squared distance from every pixel to the nearest pixel where zero[i] is set
+     (Felzenszwalb and Huttenlocher's linear-time distance transform). */
+  function distSq(zero, w, h) {
+    var INF = 1e20, d = new Float64Array(w * h), m = Math.max(w, h), i, x, y;
+    var f = new Float64Array(m), o = new Float64Array(m), v = new Int32Array(m), z = new Float64Array(m + 1);
+    function pass(len) {
+      var k = 0, q, s;
+      v[0] = 0; z[0] = -INF; z[1] = INF;
+      for (q = 1; q < len; q++) {
+        do {
+          s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+        } while (s <= z[k] && --k >= 0);
+        k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+      }
+      for (k = 0, q = 0; q < len; q++) {
+        while (z[k + 1] < q) k++;
+        o[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
+      }
+    }
+    for (i = 0; i < d.length; i++) d[i] = zero[i] ? 0 : INF;
+    for (x = 0; x < w; x++) {
+      for (y = 0; y < h; y++) f[y] = d[y * w + x];
+      pass(h);
+      for (y = 0; y < h; y++) d[y * w + x] = o[y];
+    }
+    for (y = 0; y < h; y++) {
+      for (x = 0; x < w; x++) f[x] = d[y * w + x];
+      pass(w);
+      for (x = 0; x < w; x++) d[y * w + x] = o[x];
+    }
+    return d;
+  }
+
+  /* Parts of a shape narrower than about 2 * r pixels: wear the shape away by r with a round
+     brush, grow what is left back, and mark whatever did not return. */
+  function thinParts(inside, w, h, r, into) {
+    var n = inside.length, i, flag = new Uint8Array(n);
+    for (i = 0; i < n; i++) flag[i] = inside[i] ? 0 : 1;
+    var d = distSq(flag, w, h), any = false;
+    for (i = 0; i < n; i++) { flag[i] = d[i] > r * r ? 1 : 0; if (flag[i]) any = true; }
+    if (!any) { for (i = 0; i < n; i++) if (inside[i]) into[i] = 255; return; }
+    d = distSq(flag, w, h);
+    var back = (r + 1.5) * (r + 1.5);
+    for (i = 0; i < n; i++) if (inside[i] && d[i] > back) into[i] = 255;
   }
 
   /* Otsu's method: the brightness cutoff that best separates dark from light. */
@@ -244,7 +326,9 @@
            hidden / shown (hex colors turned off / on by hand in color mode),
            tile (copies per row, 1 = off), sheetIn (sheet side in inches), gapIn,
            widthIn (width of a single copy in inches; leave out to keep pixel size),
-           upscale (how much the source was enlarged before tracing; widens the smoothing).
+           upscale (how much the source was enlarged before tracing; widens the smoothing),
+           thicken (0-6 steps of growing every shape), local (local cutoff, single mode),
+           minWidthIn (narrowest part that cuts cleanly, default 1/16 in).
      Returns {svg, layers, palette, width, height, threshold, copies, copyIn, lightArt}. */
   function convert(imgd, opts) {
     var w = imgd.width, h = imgd.height, n = w * h, src = imgd.data;
@@ -263,6 +347,12 @@
     var lightArt = hasAlpha && (0.299 * mean.r + 0.587 * mean.g + 0.114 * mean.b) > 150;
 
     var traced = [], palette = [], threshold = null;
+    var grow = Math.round((opts.thicken || 0) * Math.max(w, h) / 700);
+    function insideOf(f, lv) {
+      var b = new Uint8Array(n);
+      for (var q = 0; q < n; q++) b[q] = f[q] > lv ? 1 : 0;
+      return b;
+    }
 
     if (opts.mode === 'single') {
       /* See-through areas become white, or black when the artwork itself is light,
@@ -274,11 +364,29 @@
         data[i * 4 + 1] = data[i * 4 + 1] * a + matte * (1 - a);
         data[i * 4 + 2] = data[i * 4 + 2] * a + matte * (1 - a);
       }
-      var g = blurField(toGray(data, w, h), w, h, opts.smooth * up);
-      threshold = opts.threshold == null ? otsuThreshold(g) : opts.threshold;
-      var cutLight = !!opts.invert !== lightArt, level = threshold;
-      if (!cutLight) { for (i = 0; i < n; i++) g[i] = 255 - g[i]; level = 255 - threshold; }
-      traced.push({ color: opts.fill || '#000000', loops: traceField(g, w, h, level, opts.despeckle, eps) });
+      var g = toGray(data, w, h);
+      var otsu = otsuThreshold(g);
+      var cutLight = !!opts.invert !== lightArt, level, margin;
+      /* Work on an "ink" field where the part to cut is always the high side. */
+      if (!cutLight) for (i = 0; i < n; i++) g[i] = 255 - g[i];
+      if (opts.local) {
+        /* Local cutoff: a pixel is ink when it stands out from its surroundings, so faint
+           strokes and unevenly lit drawings survive. Solidly inked areas are kept as well,
+           otherwise large filled shapes would come out hollow. */
+        var c = opts.threshold == null ? 16 : 2 + (245 - opts.threshold) * 0.15;
+        threshold = opts.threshold == null ? 152 : opts.threshold;
+        var around = blurField(new Float32Array(g), w, h, Math.max(8, Math.round(Math.max(w, h) / 14)), 2);
+        var solidInk = 255 - (cutLight ? 255 - otsu : otsu) * 0.5;
+        for (i = 0; i < n; i++) g[i] = Math.max(g[i] - around[i] - c, g[i] - solidInk);
+        level = 0; margin = 5;
+      } else {
+        threshold = opts.threshold == null ? otsu : opts.threshold;
+        level = cutLight ? threshold : 255 - threshold; margin = 30;
+      }
+      growField(g, w, h, grow);
+      smoothKeepingThin(g, w, h, opts.smooth * up, margin, 0);
+      traced.push({ color: opts.fill || '#000000', loops: traceField(g, w, h, level, opts.despeckle, eps),
+                    inside: insideOf(g, level) });
     } else {
       var IT = getTracer();
       for (i = 0; i < n; i++) {
@@ -292,7 +400,28 @@
         i = y * w + x;
         idx[i] = src[i * 4 + 3] < 128 ? P : Math.max(0, q.array[y + 1][x + 1]);   // P = see-through
       }
-      if (opts.smooth > 0) idx = modeFilter(idx, w, h, P + 1, Math.min(opts.smooth + 1, 3), 2);
+      if (opts.smooth > 0) {
+        var mr = Math.min(opts.smooth + 1, 3), raw = idx;
+        idx = modeFilter(new Uint8Array(raw), w, h, P + 1, mr, 2);
+        /* The tidy-up above also wipes out narrow strokes. Put a stroke back when it runs
+           through a single color; a sliver between two different colors is edge fuzz and stays gone. */
+        var back = new Uint8Array(idx), wr = mr + 1;
+        for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+          i = y * w + x;
+          var own = raw[i];
+          if (own === idx[i] || own === P) continue;
+          var other = -1, mixed = false;
+          for (var yy = Math.max(0, y - wr); yy <= Math.min(h - 1, y + wr) && !mixed; yy++) {
+            for (var xx = Math.max(0, x - wr); xx <= Math.min(w - 1, x + wr); xx++) {
+              var v = idx[yy * w + xx];
+              if (v === own) continue;
+              if (other < 0) other = v; else if (v !== other) { mixed = true; break; }
+            }
+          }
+          if (!mixed) back[i] = own;
+        }
+        idx = back;
+      }
 
       var count = new Uint32Array(P + 1), edge = new Uint32Array(P + 1);
       for (i = 0; i < n; i++) count[idx[i]]++;
@@ -324,8 +453,10 @@
         palette.push({ color: hx, hidden: hide });
         if (hide) continue;
         for (i = 0; i < n; i++) field[i] = idx[i] === c ? 255 : 0;
-        blurField(field, w, h, Math.max(1, Math.min(opts.smooth, 2)) * up);
-        traced.push({ color: hx, loops: traceField(field, w, h, 127.5, opts.despeckle, eps) });
+        growField(field, w, h, grow);
+        smoothKeepingThin(field, w, h, Math.max(1, Math.min(opts.smooth, 2)) * up, 25, 1);
+        traced.push({ color: hx, loops: traceField(field, w, h, 127.5, opts.despeckle, eps),
+                      inside: insideOf(field, 127.5) });
       }
     }
 
@@ -339,7 +470,7 @@
           if (lp.pts[k + 1] < box.y0) box.y0 = lp.pts[k + 1]; if (lp.pts[k + 1] > box.y1) box.y1 = lp.pts[k + 1];
         }
       });
-      if (shapes) layers.push({ color: ly.color, shapes: shapes, loops: ly.loops });
+      if (shapes) layers.push({ color: ly.color, shapes: shapes, loops: ly.loops, inside: ly.inside });
     });
 
     /* Where each copy goes. Sizes in inches are written in 1/72 inch units, the scale
@@ -368,18 +499,35 @@
       }
     }
 
-    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + outW + '" height="' + outH +
-      '" viewBox="0 0 ' + outW + ' ' + outH + '">\n';
+    /* With a real size known, find the parts too narrow to cut and weed cleanly. */
+    var thinD = '', thinCount = 0, minIn = opts.minWidthIn || 0.0625;
+    if (copyIn) {
+      var rad = Math.round(0.9 * (minIn / 2) * 72 / places[0].k);
+      if (rad >= 1) {
+        var thin = new Float32Array(n);
+        layers.forEach(function (ly) { thinParts(ly.inside, w, h, rad, thin); });
+        blurField(thin, w, h, 1, 1);
+        var tl = traceField(thin, w, h, 100, Math.max(6, 3 * rad * rad), eps);
+        tl.forEach(function (lp) { if (lp.outer) thinCount++; });
+        places.forEach(function (t) { tl.forEach(function (lp) { thinD += curvePath(lp.pts, t, cornerCos, eps); }); });
+      }
+    }
+
+    var head = '<svg xmlns="http://www.w3.org/2000/svg" width="' + outW + '" height="' + outH +
+      '" viewBox="0 0 ' + outW + ' ' + outH + '">\n', body = '';
     layers.forEach(function (ly, li) {
       var d = '';
       places.forEach(function (t) {
         ly.loops.forEach(function (lp) { d += curvePath(lp.pts, t, cornerCos, eps); });
       });
-      delete ly.loops;
-      svg += '<path id="layer-' + (li + 1) + '" fill="' + ly.color + '" fill-rule="evenodd" d="' + d + '"/>\n';
+      delete ly.loops; delete ly.inside;
+      body += '<path id="layer-' + (li + 1) + '" fill="' + ly.color + '" fill-rule="evenodd" d="' + d + '"/>\n';
     });
-    svg += '</svg>\n';
-    return { svg: svg, layers: layers, palette: palette, width: outW, height: outH, threshold: threshold,
+    var svg = head + body + '</svg>\n';
+    /* The preview adds the too-thin areas on top; the downloaded file never contains them. */
+    var preview = thinD ? head + body + '<path class="thin" fill-rule="evenodd" d="' + thinD + '"/>\n</svg>\n' : svg;
+    return { svg: svg, preview: preview, thin: thinCount, minWidthIn: minIn,
+             layers: layers, palette: palette, width: outW, height: outH, threshold: threshold,
              copies: places.length, copyIn: copyIn, lightArt: lightArt && opts.mode === 'single' };
   }
 

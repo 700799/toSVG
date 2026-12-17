@@ -75,6 +75,8 @@ select { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(
   background-size: 24px 24px; border-radius: 10px; padding: 24px; min-height: 300px; display: grid; place-items: center; position: relative; }
 .mat .sheet { background: #fff; padding: 0; line-height: 0; box-shadow: 0 2px 10px rgba(0,0,0,0.25); max-width: 100%; }
 .mat svg { display: block; width: 100%; height: auto; max-height: 62vh; max-width: 100%; }
+.mat .sheet path.thin { fill: #ff2bd1; opacity: 0.85; pointer-events: none; }
+.mat.lines .sheet path.thin { fill: #ff2bd1 !important; stroke: none; }
 .mat.lines .sheet path { fill: none !important; stroke: #d8432f; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .tag { position: absolute; left: 10px; top: 8px; font-size: 0.75rem; font-weight: 600; color: #fff; background: rgba(0,0,0,0.35); padding: 2px 8px; border-radius: 99px; }
 .status { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
@@ -84,7 +86,9 @@ select { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(
 .swatches button.sw i { width: 22px; height: 22px; }
 .swatches button.sw.off i { opacity: 0.35; }
 .swatches button.sw.off::after { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; border-top: 2px solid var(--accent); transform: rotate(-45deg); }
-.hint { margin: 0; color: var(--muted); font-size: 0.88rem; min-height: 1.3em; }
+.hint { margin: 0; color: var(--muted); font-size: 0.88rem; }
+.hint:empty { display: none; }
+.hint.warn { color: var(--accent); }
 .mat .sheet path { cursor: default; }
 input[type=number] { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-height: 40px; width: 100%; }
 .warn { color: var(--accent); font-weight: 600; }
@@ -124,6 +128,7 @@ details li { margin: 4px 0; }
           <small>Higher keeps more of the image as cut area.</small>
         </div>
         <label class="check"><input type="checkbox" id="invert"> Cut the light areas instead</label>
+        <label class="check"><input type="checkbox" id="local"> Local cutoff, for drawings and uneven lighting</label>
       </div>
 
       <div id="color-opts" hidden style="display:grid;gap:16px">
@@ -138,6 +143,11 @@ details li { margin: 4px 0; }
       <div class="row">
         <div class="top"><label class="lbl" for="smooth">Smooth edges</label><output id="smooth-out" for="smooth"></output></div>
         <input type="range" id="smooth" min="0" max="4" value="1">
+      </div>
+      <div class="row">
+        <div class="top"><label class="lbl" for="thicken">Thicken lines</label><output id="thicken-out" for="thicken"></output></div>
+        <input type="range" id="thicken" min="0" max="6" value="0">
+        <small>Grows every shape a little so fine lines survive cutting.</small>
       </div>
       <div class="row">
         <div class="top"><label class="lbl" for="despeckle">Remove specks</label><output id="despeckle-out" for="despeckle"></output></div>
@@ -191,6 +201,7 @@ details li { margin: 4px 0; }
         <span class="swatches" id="swatches"></span>
         <label class="check"><input type="checkbox" id="lines"> Show cut lines only</label>
       </div>
+      <p class="hint warn" id="thin-note" role="status"></p>
       <p class="hint" id="hint"></p>
       <details>
         <summary>Tips for Cricut</summary>
@@ -200,6 +211,7 @@ details li { margin: 4px 0; }
           <li>Bold, high-contrast artwork with a plain background traces best. Photos work better in One color mode.</li>
           <li>Copies on a 12 × 12 mat lays out a grid sized to the 11.5 in cut area. If it uploads at a different size, set the width to 11.5 in.</li>
           <li>Resize in Design Space after uploading. SVGs scale without losing quality.</li>
+          <li>For line art, turn on Local cutoff and raise Thicken lines. Set a width in inches to see which parts are too thin to cut.</li>
           <li>If small pieces would be hard to weed, raise Remove specks or lower Detail.</li>
         </ul>
       </details>
@@ -253,6 +265,7 @@ details li { margin: 4px 0; }
     $('threshold-out').textContent = autoThreshold ? 'Auto' : $('threshold').value;
     $('colors-out').textContent = $('colors').value;
     $('smooth-out').textContent = ['Off', 'Light', 'Medium', 'Strong', 'Max'][+$('smooth').value];
+    $('thicken-out').textContent = +$('thicken').value ? '+' + $('thicken').value : 'Off';
     $('despeckle-out').textContent = +$('despeckle').value ? $('despeckle').value + ' px' : 'Off';
     $('single-opts').hidden = mode() !== 'single';
     $('color-opts').hidden = mode() !== 'color';
@@ -277,6 +290,8 @@ details li { margin: 4px 0; }
           dropBackground: $('dropbg').checked,
           smooth: +$('smooth').value,
           despeckle: +$('despeckle').value,
+          thicken: +$('thicken').value,
+          local: $('local').checked,
           hidden: hidden, shown: shown,
           widthIn: parseFloat($('width').value) || 0,
           tile: +$('tile').value,
@@ -289,7 +304,7 @@ details li { margin: 4px 0; }
         return;
       }
       if (autoThreshold && result.threshold != null) $('threshold').value = result.threshold;
-      $('sheet').innerHTML = result.svg;   // built only from numbers and hex colors
+      $('sheet').innerHTML = result.preview;   // built only from numbers and hex colors
       var shapes = result.layers.reduce(function (n, l) { return n + l.shapes; }, 0);
       var kb = Math.max(1, Math.round(result.svg.length / 1024));
       if (!shapes) {
@@ -310,6 +325,9 @@ details li { margin: 4px 0; }
       $('hint').textContent = mode() === 'color'
         ? 'Tap a color to remove it from the cut file. Tap it again to bring it back.'
         : (result.lightArt ? 'Light artwork on a see-through background: the artwork itself is being cut.' : '');
+      $('thin-note').textContent = result.thin
+        ? 'Pink marks parts thinner than about 1/16 in at this size. They may tear when cut or weeded. Try Thicken lines or a larger size.'
+        : '';
       $('download').disabled = !shapes;
     }, 120);
   }
@@ -355,7 +373,7 @@ details li { margin: 4px 0; }
   });
 
   $('threshold').addEventListener('input', function () { autoThreshold = false; run(); });
-  ['invert', 'colors', 'dropbg', 'smooth', 'despeckle', 'detail', 'tile', 'gap', 'mode-single', 'mode-color'].forEach(function (id) {
+  ['invert', 'local', 'thicken', 'colors', 'dropbg', 'smooth', 'despeckle', 'detail', 'tile', 'gap', 'mode-single', 'mode-color'].forEach(function (id) {
     $(id).addEventListener('input', run);
     $(id).addEventListener('change', run);
   });
@@ -373,7 +391,7 @@ details li { margin: 4px 0; }
     if (b) toggleColor(b.getAttribute('data-c'));
   });
   $('sheet').addEventListener('click', function (e) {
-    var p = e.target.closest('path');
+    var p = e.target.closest('path:not(.thin)');
     if (p) toggleColor(p.getAttribute('fill'));
   });
   ['colors', 'detail'].forEach(function (id) {
