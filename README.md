@@ -2,7 +2,7 @@
 
 Turn a JPG, JPEG or PNG into a clean SVG cut file, mostly for Cricut.
 
-Live site: https://700799.github.io/tosvg/
+Live site: https://700799.github.io/toSVG/
 
 - **One color** makes a single silhouette layer with an adjustable darkness cutoff.
 - **Color layers** makes one layer per color, for cutting each from a different material.
